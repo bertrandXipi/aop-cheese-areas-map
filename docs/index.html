@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Les 47 AOP fromagères et leurs aires géographiques</title>
+<meta name="description" content="Carte des 47 appellations d'origine protégées fromagères françaises et de leurs aires géographiques (open data INAO).">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<style>
+  :root { --fond: #f6f3ec; --texte: #24211c; --discret: #6f685c; --trait: #ddd6c8; --vache: #3f6fa8; --chevre: #4f8a3c; --brebis: #b0643a; --mixte: #8a5aa8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.45 Georgia, "Times New Roman", serif; color: var(--texte); background: var(--fond); }
+  #map { position: absolute; inset: 0 0 0 340px; }
+  aside { position: absolute; inset: 0 auto 0 0; width: 340px; overflow-y: auto; padding: 22px 20px 30px; border-right: 1px solid var(--trait); background: var(--fond); }
+  h1 { font-size: 22px; line-height: 1.15; margin: 0 0 6px; font-weight: 600; }
+  .chapo { color: var(--discret); margin: 0 0 16px; }
+  .filtres { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .filtres button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--trait); background: #fff; color: var(--texte); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .filtres button[aria-pressed="true"] { background: var(--texte); color: #fff; border-color: var(--texte); }
+  .pastille { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li button { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 6px 4px; cursor: pointer; border-bottom: 1px solid #ebe5d9; }
+  li button:hover, li button.actif { background: #ece6da; }
+  li .pate { margin-left: auto; color: var(--discret); font-size: 12px; text-align: right; }
+  #fiche { margin: 0 0 16px; padding: 12px 14px; background: #fff; border: 1px solid var(--trait); border-radius: 8px; display: none; }
+  #fiche h2 { margin: 0 0 4px; font-size: 18px; }
+  #fiche dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 8px 0 0; font-size: 13px; }
+  #fiche dt { color: var(--discret); }
+  #fiche dd { margin: 0; }
+  .source { margin-top: 18px; font-size: 12px; color: var(--discret); }
+  .source a { color: inherit; }
+  @media (max-width: 760px) {
+    #map { inset: 0 0 45% 0; }
+    aside { inset: 55% 0 0 0; width: auto; border-right: 0; border-top: 1px solid var(--trait); }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Les 47 AOP fromagères</h1>
+  <p class="chapo">Chaque appellation d'origine protégée fromagère française et son aire géographique, d'après l'open data de l'INAO. Cliquez une aire ou un nom.</p>
+  <div class="filtres" id="filtres"></div>
+  <div id="fiche"></div>
+  <ul id="liste"></ul>
+  <p class="source">Sources : INAO, <a href="https://www.data.gouv.fr/fr/datasets/referentiel-des-produits-sous-signe-officiel-didentification-de-la-qualite-et-de-lorigine-siqo/">référentiel des produits SIQO</a> et <a href="https://www.data.gouv.fr/fr/datasets/delimitation-des-aires-geographiques-des-siqo/">délimitation des aires géographiques</a> (Licence Ouverte 2.0). Fond : OpenFreeMap, © contributeurs OpenStreetMap. Lait déduit de la catégorie INAO et des cahiers des charges.</p>
+</aside>
+<div id="map"></div>
+<script>
+const COULEUR = { vache: '#3f6fa8', 'chèvre': '#4f8a3c', brebis: '#b0643a', mixte: '#8a5aa8' };
+const LIBELLE = { tous: 'Tous les laits', vache: 'Vache', 'chèvre': 'Chèvre', brebis: 'Brebis' };
+const lait = (a) => a.lait.length > 1 ? 'mixte' : a.lait[0];
+let filtre = 'tous', actif = null;
+
+const map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/positron', center: [2.6, 46.4], zoom: 4.9, attributionControl: { compact: true } });
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+Promise.all([fetch('aop.json').then((r) => r.json()), fetch('zones-aop.geojson').then((r) => r.json())]).then(([ref, zones]) => {
+  const parId = new Map(ref.aop.map((a) => [a.id_denomination, a]));
+  zones.features.forEach((f, i) => {
+    const a = parId.get(f.properties.id_denom);
+    f.id = i;
+    Object.assign(f.properties, { slug: a.slug, nom: a.nom, couleur: COULEUR[lait(a)], famille: lait(a) });
+  });
+  const bornes = (f) => {
+    const b = new maplibregl.LngLatBounds();
+    const parcourir = (c) => typeof c[0] === 'number' ? b.extend(c) : c.forEach(parcourir);
+    parcourir(f.geometry.coordinates);
+    return b;
+  };
+  const parSlug = new Map(zones.features.map((f) => [f.properties.slug, f]));
+
+  map.on('load', () => {
+    map.addSource('zones', { type: 'geojson', data: zones });
+    map.addLayer({ id: 'zones-fond', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'couleur'], 'fill-opacity': ['case', ['boolean', ['feature-state', 'actif'], false], 0.45, 0.16] } });
+    map.addLayer({ id: 'zones-trait', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'couleur'], 'line-width': ['case', ['boolean', ['feature-state', 'actif'], false], 2.4, 0.8] } });
+    map.on('click', 'zones-fond', (e) => {
+      const noms = [...new Set(e.features.map((f) => f.properties.slug))];
+      choisir(noms[0], noms.length > 1 ? noms.map((s) => parSlug.get(s).properties.nom) : null);
+    });
+    map.on('mouseenter', 'zones-fond', () => (map.getCanvas().style.cursor = 'pointer'));
+    map.on('mouseleave', 'zones-fond', () => (map.getCanvas().style.cursor = ''));
+    const p = new URLSearchParams(location.search).get('aop');
+    if (p && parSlug.has(p)) choisir(p);
+  });
+
+  function appliquerFiltre() {
+    const expr = filtre === 'tous' ? null : ['any', ['==', ['get', 'famille'], filtre], ['==', ['get', 'famille'], 'mixte']];
+    ['zones-fond', 'zones-trait'].forEach((l) => map.getLayer(l) && map.setFilter(l, expr));
+    dessinerListe();
+  }
+
+  function choisir(slug, ici) {
+    if (actif !== null) map.setFeatureState({ source: 'zones', id: actif }, { actif: false });
+    const f = parSlug.get(slug), a = ref.aop.find((x) => x.slug === slug);
+    actif = f.id;
+    map.setFeatureState({ source: 'zones', id: actif }, { actif: true });
+    map.fitBounds(bornes(f), { padding: 50, maxZoom: 9, duration: 700 });
+    const fiche = document.getElementById('fiche');
+    fiche.style.display = 'block';
+    fiche.innerHTML = `<h2>${a.nom}</h2>
+      <div><span class="pastille" style="background:${COULEUR[lait(a)]}"></span> lait de ${a.lait.join(' et de ')}</div>
+      <dl><dt>Pâte</dt><dd>${a.pate}</dd><dt>Appellation</dt><dd>${a.appellation}</dd>
+      <dt>Aire</dt><dd>${a.communes} communes</dd><dt>Délégation INAO</dt><dd>${a.delegation_inao}</dd></dl>
+      ${ici ? `<p style="margin:8px 0 0;font-size:13px;color:var(--discret)">Ici, ${ici.length} appellations se superposent : ${ici.join(', ')}.</p>` : ''}`;
+    history.replaceState(null, '', '?aop=' + slug);
+    dessinerListe();
+  }
+
+  function dessinerListe() {
+    const liste = document.getElementById('liste');
+    liste.innerHTML = '';
+    ref.aop.filter((a) => filtre === 'tous' || a.lait.includes(filtre)).forEach((a) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      if (actif !== null && parSlug.get(a.slug).id === actif) b.className = 'actif';
+      b.innerHTML = `<span class="pastille" style="background:${COULEUR[lait(a)]}"></span><span>${a.nom}</span><span class="pate">${a.pate}</span>`;
+      b.onclick = () => choisir(a.slug);
+      li.append(b);
+      liste.append(li);
+    });
+  }
+
+  const filtres = document.getElementById('filtres');
+  Object.entries(LIBELLE).forEach(([cle, lib]) => {
+    const b = document.createElement('button');
+    const n = cle === 'tous' ? ref.aop.length : ref.aop.filter((a) => a.lait.includes(cle)).length;
+    b.innerHTML = (cle === 'tous' ? '' : `<span class="pastille" style="background:${COULEUR[cle]}"></span>`) + `${lib} · ${n}`;
+    b.setAttribute('aria-pressed', cle === filtre);
+    b.onclick = () => { filtre = cle; [...filtres.children].forEach((x) => x.setAttribute('aria-pressed', x === b)); appliquerFiltre(); };
+    filtres.append(b);
+  });
+  dessinerListe();
+});
+</script>
+</body>
+</html>

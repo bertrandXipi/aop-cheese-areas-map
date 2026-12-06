@@ -1,0 +1,6 @@
+{
+  "name": "aop-cheese-areas-map",
+  "private": true,
+  "description": "Pipeline for the 47 French AOP cheese areas (INAO open data).",
+  "devDependencies": { "mapshaper": "^0.6.102" }
+}
